@@ -690,6 +690,56 @@ def test_anthropic_compatible_client_extracts_first_text_block():
     assert result == "<final>ok</final>"
 
 
+def test_deepseek_anthropic_client_records_prompt_cache_usage():
+    class FakeResponse:
+        headers = {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "content": [{"type": "text", "text": "<final>ok</final>"}],
+                    "usage": {
+                        "prompt_cache_hit_tokens": 1536,
+                        "prompt_cache_miss_tokens": 512,
+                        "output_tokens": 32,
+                    },
+                }
+            ).encode("utf-8")
+
+    client = AnthropicCompatibleModelClient(
+        model="deepseek-v4-pro",
+        base_url="https://api.deepseek.com/anthropic",
+        api_key="sk-test",
+        temperature=0.2,
+        timeout=30,
+    )
+
+    with patch("urllib.request.urlopen", return_value=FakeResponse()):
+        result = client.complete(
+            "hello",
+            42,
+            prompt_cache_key="prefix-hash-123",
+            prompt_cache_retention="in_memory",
+        )
+
+    assert result == "<final>ok</final>"
+    assert client.supports_prompt_cache is True
+    assert client.last_completion_metadata["prompt_cache_supported"] is True
+    assert client.last_completion_metadata["prompt_cache_key"] == "prefix-hash-123"
+    assert client.last_completion_metadata["cached_tokens"] == 1536
+    assert client.last_completion_metadata["prompt_cache_hit_tokens"] == 1536
+    assert client.last_completion_metadata["prompt_cache_miss_tokens"] == 512
+    assert client.last_completion_metadata["input_tokens"] == 2048
+    assert client.last_completion_metadata["output_tokens"] == 32
+    assert client.last_completion_metadata["cache_hit"] is True
+
+
 def test_build_agent_uses_openai_provider_and_model_override(tmp_path):
     args = type(
         "Args",
